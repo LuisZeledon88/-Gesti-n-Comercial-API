@@ -1,95 +1,79 @@
 <?php
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Headers: Content-Type, cedula");
-header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
 
-if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
-    http_response_code(200);
-    exit();
-}
+require_once dirname(__DIR__) . '/configuracion/api.php';
+api_initialize();
+api_handle_preflight();
 
-header("Content-Type: application/json");
+require_once dirname(__DIR__) . '/configuracion/conexion.php';
+require_once dirname(__DIR__) . '/modelos/Clientes.php';
 
-require_once("../configuracion/conexion.php");
-require_once("../modelos/Clientes.php");
-
+api_require_user();
 $cliente = new Clientes();
+$op = $_GET['op'] ?? '';
 
-$body = json_decode(file_get_contents("php://input"), true);
-
-if (!isset($_GET["op"])) {
-    echo json_encode(["error" => "Debe indicar la operación (op)"]);
-    exit();
+if (!is_string($op) || $op === '') {
+    api_json_response(['error' => 'Debe indicar la operación (op)'], 400);
 }
 
-switch ($_GET["op"]) {
+$bodyOperations = ['ObtenerPorCedula', 'Insertar', 'Actualizar', 'Eliminar'];
+$body = in_array($op, $bodyOperations, true) ? api_read_json_body() : [];
 
-    case "ObtenerTodos":
-        $datos = $cliente->obtener_clientes();
-        echo json_encode($datos);
-        break;
+switch ($op) {
+    case 'ObtenerTodos':
+        api_json_response($cliente->obtener_clientes());
 
-    case "ObtenerPorCedula":
-        $datos = $cliente->obtener_cliente_por_id($body["cedula"]);
-        echo json_encode($datos);
-        break;
-
-    case "Insertar":
-
-        if (empty($body["cedula"]) || empty($body["nombre"])) {
-            echo json_encode(["error" => "Cédula y nombre son obligatorios"]);
-            exit();
+    case 'ObtenerPorCedula':
+        if (empty($body['cedula'])) {
+            api_json_response(['error' => 'Debe enviar la cédula del cliente'], 400);
         }
+        $datos = $cliente->obtener_cliente_por_id($body['cedula']);
+        api_json_response($datos ?: ['error' => 'No se encontró el cliente'], $datos ? 200 : 404);
 
-        $existe = $cliente->obtener_cliente_por_id($body["cedula"]);
-        if ($existe) {
-            echo json_encode(["error" => "La cédula ya existe"]);
-            exit();
+    case 'Insertar':
+        if (empty($body['cedula']) || empty($body['nombre'])) {
+            api_json_response(['error' => 'Cédula y nombre son obligatorios'], 400);
+        }
+        if ($cliente->obtener_cliente_por_id($body['cedula'])) {
+            api_json_response(['error' => 'La cédula ya existe'], 409);
         }
 
         $cliente->insertar_cliente(
-            $body["cedula"],
-            $body["nombre"],
-            $body["telefono"],
-            $body["correo"],
-            $body["direccion"]
+            $body['cedula'],
+            $body['nombre'],
+            $body['telefono'] ?? null,
+            $body['correo'] ?? null,
+            $body['direccion'] ?? null
         );
+        api_json_response(['Correcto' => 'Cliente registrado'], 201);
 
-        echo json_encode(["Correcto" => "Cliente registrado"]);
-        break;
-
-    case "Actualizar":
-
-        if (empty($body["cedula"])) {
-            echo json_encode(["error" => "Debe enviar la cédula del cliente"]);
-            exit();
+    case 'Actualizar':
+        if (empty($body['cedula']) || empty($body['nombre'])) {
+            api_json_response(['error' => 'Cédula y nombre son obligatorios'], 400);
+        }
+        if (!$cliente->obtener_cliente_por_id($body['cedula'])) {
+            api_json_response(['error' => 'No se encontró el cliente'], 404);
         }
 
         $cliente->actualizar_cliente(
-            $body["cedula"],
-            $body["nombre"],
-            $body["telefono"],
-            $body["correo"],
-            $body["direccion"]
+            $body['cedula'],
+            $body['nombre'],
+            $body['telefono'] ?? null,
+            $body['correo'] ?? null,
+            $body['direccion'] ?? null
         );
+        api_json_response(['Correcto' => 'Cliente actualizado']);
 
-        echo json_encode(["Correcto" => "Cliente actualizado"]);
-        break;
-
-    case "Eliminar":
-
-        if (empty($body["cedula"])) {
-            echo json_encode(["error" => "Debe enviar la cédula del cliente"]);
-            exit();
+    case 'Eliminar':
+        if (empty($body['cedula'])) {
+            api_json_response(['error' => 'Debe enviar la cédula del cliente'], 400);
+        }
+        if (!$cliente->obtener_cliente_por_id($body['cedula'])) {
+            api_json_response(['error' => 'No se encontró el cliente'], 404);
         }
 
-        $cliente->eliminar_cliente($body["cedula"]);
-        echo json_encode(["Correcto" => "Cliente eliminado"]);
-        break;
+        $cliente->eliminar_cliente($body['cedula']);
+        api_json_response(['Correcto' => 'Cliente eliminado']);
 
     default:
-        echo json_encode(["error" => "Operación no válida"]);
-        break;
+        api_json_response(['error' => 'Operación no válida'], 400);
 }
-
-?>

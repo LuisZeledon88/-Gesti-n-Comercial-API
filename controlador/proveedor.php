@@ -1,131 +1,86 @@
 <?php
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Headers: Content-Type, cedula");
-header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
 
-if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
-    http_response_code(200);
-    exit();
-}
+require_once dirname(__DIR__) . '/configuracion/api.php';
+api_initialize();
+api_handle_preflight();
 
-header("Content-Type: application/json");
+require_once dirname(__DIR__) . '/configuracion/conexion.php';
+require_once dirname(__DIR__) . '/modelos/Proveedor.php';
+require_once dirname(__DIR__) . '/modelos/Usuarios.php';
 
-require_once("../configuracion/conexion.php");
-require_once("../modelos/Proveedor.php");
-require_once("../modelos/Usuarios.php");
-
+$claims = api_require_user();
 $proveedor = new Proveedor();
 $usuario = new Usuarios();
+$llave = $usuario->ObtenerLlavePorCedula($claims->sub);
 
-$CLAVE_DESENCRIPTACION = null;
-
-
-
-$encabezados = array_change_key_case(getallheaders(), CASE_LOWER);
-
-if (!isset($encabezados['cedula'])) {
-    echo json_encode(["error" => "Acceso no autorizado - Falta encabezado 'cedula'"]);
-    exit();
+if ($llave === false) {
+    api_json_response(['error' => 'No autorizado'], 401);
 }
 
-$CLAVE_DESENCRIPTACION = $usuario->ObtenerLlavePorCedula($encabezados['cedula']);
-
-if ($CLAVE_DESENCRIPTACION === false) {
-    echo json_encode(["error" => "Acceso no autorizado - Usuario no encontrado"]);
-    exit();
+$op = $_GET['op'] ?? '';
+if (!is_string($op) || $op === '') {
+    api_json_response(['error' => 'Debe indicar la operación (op)'], 400);
 }
 
-function Desencriptar_BODY($JSON, $clave)
-{
-    $cifrado = "aes-256-ecb";
-
-    return openssl_decrypt(
-        base64_decode($JSON),
-        $cifrado,
-        $clave,
-        OPENSSL_RAW_DATA
-    );
-}
-
-if (!isset($_GET["op"])) {
-    echo json_encode(["error" => "Debe indicar la operación (op)"]);
-    exit();
-}
-
-$op = $_GET["op"];
-$body = [];
-
-$operaciones_con_body = ["Insertar", "Actualizar", "Eliminar", "ObtenerPorCedula"];
-
-if (in_array($op, $operaciones_con_body)) {
-
-    $body_encriptado = file_get_contents("php://input");
-    $body_desencriptado = Desencriptar_BODY($body_encriptado, $CLAVE_DESENCRIPTACION);
-
-    if ($body_desencriptado === false) {
-        echo json_encode(["Error" => "Error al desencriptar los datos"]);
-        exit();
-    }
-
-    $body = json_decode($body_desencriptado, true);
-
-    if ($body === null) {
-        echo json_encode(["Error" => "JSON inválido"]);
-        exit();
-    }
-}
+$bodyOperations = ['ObtenerPorCedula', 'Insertar', 'Actualizar', 'Eliminar'];
+$body = in_array($op, $bodyOperations, true) ? api_read_gcm_body($llave) : [];
 
 switch ($op) {
+    case 'ObtenerTodos':
+        api_json_response($proveedor->obtener_proveedores());
 
-    case "ObtenerTodos":
-        echo json_encode($proveedor->obtener_proveedores());
-        break;
-
-    case "ObtenerPorCedula":
-        echo json_encode($proveedor->obtener_proveedor_por_id($body["cedula"]));
-        break;
-
-    case "Insertar":
-        if (empty($body["cedula"]) || empty($body["nombre"])) {
-            echo json_encode(["error" => "Cédula y nombre son obligatorios"]);
-            exit();
+    case 'ObtenerPorCedula':
+        if (empty($body['cedula'])) {
+            api_json_response(['error' => 'Solicitud cifrada inválida'], 400);
         }
+        $datos = $proveedor->obtener_proveedor_por_id($body['cedula']);
+        api_json_response($datos ?: ['error' => 'No se encontró el proveedor'], $datos ? 200 : 404);
 
-        if ($proveedor->obtener_proveedor_por_id($body["cedula"])) {
-            echo json_encode(["error" => "La cédula ya existe"]);
-            exit();
+    case 'Insertar':
+        if (empty($body['cedula']) || empty($body['nombre'])) {
+            api_json_response(['error' => 'Cédula y nombre son obligatorios'], 400);
+        }
+        if ($proveedor->obtener_proveedor_por_id($body['cedula'])) {
+            api_json_response(['error' => 'La cédula ya existe'], 409);
         }
 
         $proveedor->insertar_proveedor(
-            $body["cedula"],
-            $body["nombre"],
-            $body["telefono"],
-            $body["correo"],
-            $body["direccion"]
+            $body['cedula'],
+            $body['nombre'],
+            $body['telefono'] ?? null,
+            $body['correo'] ?? null,
+            $body['direccion'] ?? null
         );
+        api_json_response(['Correcto' => 'Proveedor registrado'], 201);
 
-        echo json_encode(["Correcto" => "Proveedor registrado"]);
-        break;
+    case 'Actualizar':
+        if (empty($body['cedula']) || empty($body['nombre'])) {
+            api_json_response(['error' => 'Cédula y nombre son obligatorios'], 400);
+        }
+        if (!$proveedor->obtener_proveedor_por_id($body['cedula'])) {
+            api_json_response(['error' => 'No se encontró el proveedor'], 404);
+        }
 
-    case "Actualizar":
         $proveedor->actualizar_proveedor(
-            $body["cedula"],
-            $body["nombre"],
-            $body["telefono"],
-            $body["correo"],
-            $body["direccion"]
+            $body['cedula'],
+            $body['nombre'],
+            $body['telefono'] ?? null,
+            $body['correo'] ?? null,
+            $body['direccion'] ?? null
         );
+        api_json_response(['Correcto' => 'Proveedor actualizado']);
 
-        echo json_encode(["Correcto" => "Proveedor actualizado"]);
-        break;
+    case 'Eliminar':
+        if (empty($body['cedula'])) {
+            api_json_response(['error' => 'Solicitud cifrada inválida'], 400);
+        }
+        if (!$proveedor->obtener_proveedor_por_id($body['cedula'])) {
+            api_json_response(['error' => 'No se encontró el proveedor'], 404);
+        }
 
-    case "Eliminar":
-        $proveedor->eliminar_proveedor($body["cedula"]);
-        echo json_encode(["Correcto" => "Proveedor eliminado"]);
-        break;
+        $proveedor->eliminar_proveedor($body['cedula']);
+        api_json_response(['Correcto' => 'Proveedor eliminado']);
 
     default:
-        echo json_encode(["error" => "Operación (op) no válida"]);
-        break;
+        api_json_response(['error' => 'Operación no válida'], 400);
 }
-?>

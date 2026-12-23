@@ -1,89 +1,61 @@
 <?php
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Headers: Content-Type, Authorization");
-header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
-header("Access-Control-Allow-Credentials: true");
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    http_response_code(200);
-    exit();
-}
+require_once dirname(__DIR__) . '/configuracion/api.php';
+api_initialize();
+api_handle_preflight();
 
-header("Content-Type: application/json");
+require_once dirname(__DIR__) . '/configuracion/conexion.php';
+require_once dirname(__DIR__) . '/modelos/Categoria.php';
 
-require_once("../configuracion/conexion.php");
-require_once("../modelos/Categoria.php");
-
+api_require_user();
 $categoria = new Categoria();
-
-$metodo = $_SERVER["REQUEST_METHOD"];
-$body = json_decode(file_get_contents("php://input"), true);
-
-$id = $_GET["id"] ?? null;
-
+$metodo = $_SERVER['REQUEST_METHOD'] ?? '';
+$id = $_GET['id'] ?? null;
 
 switch ($metodo) {
-
-    case "GET":
-
-        if ($id) {
+    case 'GET':
+        if ($id !== null && $id !== '') {
             $datos = $categoria->obtener_categoria_por_id($id);
-
-            if ($datos) {
-                echo json_encode($datos);
-            } else {
-                echo json_encode(["error" => "No se encontró la categoría"]);
-            }
-
-        } else {
-            $datos = $categoria->obtener_categorias();
-            echo json_encode($datos);
+            api_json_response($datos ?: ['error' => 'No se encontró la categoría'], $datos ? 200 : 404);
         }
-        break;
+        api_json_response($categoria->obtener_categorias());
 
-
-    case "POST":
-
-        if (empty($body["id"]) || empty($body["nombre"])) {
-            echo json_encode(["error" => "ID y nombre son obligatorios"]);
-            exit();
+    case 'POST':
+        $body = api_read_json_body();
+        if (empty($body['id']) || empty($body['nombre'])) {
+            api_json_response(['error' => 'ID y nombre son obligatorios'], 400);
+        }
+        if ($categoria->obtener_categoria_por_id($body['id'])) {
+            api_json_response(['error' => 'El ID ya existe'], 409);
         }
 
-        if ($categoria->obtener_categoria_por_id($body["id"])) {
-            echo json_encode(["error" => "El ID ya existe"]);
-            exit();
+        $categoria->insertar_categoria($body['id'], $body['nombre']);
+        api_json_response(['success' => true, 'mensaje' => 'Categoría creada'], 201);
+
+    case 'PUT':
+        $body = api_read_json_body();
+        if (empty($body['id']) || empty($body['nombre'])) {
+            api_json_response(['error' => 'ID y nombre son obligatorios'], 400);
+        }
+        if (!$categoria->obtener_categoria_por_id($body['id'])) {
+            api_json_response(['error' => 'No se encontró la categoría'], 404);
         }
 
-        $categoria->insertar_categoria($body["id"], $body["nombre"]);
-        echo json_encode(["success" => true, "mensaje" => "Categoría creada"]);
-        break;
+        $categoria->actualizar_categoria($body['id'], $body['nombre']);
+        api_json_response(['success' => true, 'mensaje' => 'Categoría actualizada']);
 
-
-    case "PUT":
-
-        if (empty($body["id"]) || empty($body["nombre"])) {
-            echo json_encode(["error" => "ID y nombre son obligatorios"]);
-            exit();
+    case 'DELETE':
+        if (empty($id)) {
+            api_json_response(['error' => 'Debe enviar id por URL'], 400);
         }
-
-        $categoria->actualizar_categoria($body["id"], $body["nombre"]);
-        echo json_encode(["success" => true, "mensaje" => "Categoría actualizada"]);
-        break;
-
-    case "DELETE":
-
-        if (!$id) {
-            echo json_encode(["error" => "Debe enviar id por URL"]);
-            exit();
+        if (!$categoria->obtener_categoria_por_id($id)) {
+            api_json_response(['error' => 'No se encontró la categoría'], 404);
         }
 
         $categoria->eliminar_categoria($id);
-        echo json_encode(["success" => true, "mensaje" => "Categoría eliminada"]);
-        break;
-
+        api_json_response(['success' => true, 'mensaje' => 'Categoría eliminada']);
 
     default:
-        echo json_encode(["error" => "Método no permitido"]);
-        break;
+        header('Allow: GET, POST, PUT, DELETE, OPTIONS');
+        api_json_response(['error' => 'Método no permitido'], 405);
 }
-?>

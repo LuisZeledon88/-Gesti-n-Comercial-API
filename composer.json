@@ -2,6 +2,8 @@
   "name": "proyectoweb/api",
   "description": "API en PHP para Railway",
   "require": {
-    "ext-pdo": "*"
+    "ext-pdo": "*",
+    "firebase/php-jwt": "^7.3",
+    "vlucas/phpdotenv": "^5.8"
   }
 }
